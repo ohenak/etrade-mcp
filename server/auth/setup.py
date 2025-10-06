@@ -14,7 +14,7 @@ def main():
         # Load configuration
         config = Config.from_env()
     except Exception as e:
-        print(f"\n✗ Error loading configuration: {e}")
+        print(f"\n[ERROR] Error loading configuration: {e}")
         print("\nMake sure you have created a .env file with:")
         print("  ETRADE_CONSUMER_KEY=your_key")
         print("  ETRADE_CONSUMER_SECRET=your_secret")
@@ -36,9 +36,9 @@ def main():
     try:
         access_token, access_token_secret = oauth_manager.perform_oauth_flow()
         print("\n" + "=" * 60)
-        print("✓ OAuth setup completed successfully!")
+        print("[SUCCESS] OAuth setup completed successfully!")
         print("=" * 60)
-        print(f"✓ Tokens saved to: {oauth_manager.token_store.token_file}")
+        print(f"[SUCCESS] Tokens saved to: {oauth_manager.token_store.token_file}")
         print("\nYou can now use the MCP server with Claude Desktop.")
         print("\nNext steps:")
         print("1. Configure Claude Desktop (see README.md)")
@@ -47,7 +47,7 @@ def main():
 
     except Exception as e:
         print("\n" + "=" * 60)
-        print(f"✗ OAuth setup failed: {e}")
+        print(f"[ERROR] OAuth setup failed: {e}")
         print("=" * 60)
         print("\nPlease check:")
         print("- Your consumer key and secret are correct")
