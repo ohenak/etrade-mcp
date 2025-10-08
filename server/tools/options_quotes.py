@@ -3,6 +3,7 @@ from typing import Any
 from mcp.types import Tool, TextContent
 import json
 import logging
+from server.utils.retry import retry_with_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -71,31 +72,35 @@ class OptionsQuoteTools:
     ) -> list[TextContent]:
         """Get options chain for a symbol."""
         try:
-            session = self.session_manager.get_session()
-            base_url = self.session_manager.config.base_url
+            # Use retry logic to handle token activation delays
+            async def _fetch_chains():
+                session = self.session_manager.get_session()
+                base_url = self.session_manager.config.base_url
 
-            # Build query parameters
-            params = {"symbol": symbol}
+                # Build query parameters
+                params = {"symbol": symbol}
 
-            if expiry_month:
-                params["expiryMonth"] = expiry_month
+                if expiry_month:
+                    params["expiryMonth"] = expiry_month
 
-            if option_type != "ALL":
-                params["chainType"] = option_type
+                if option_type != "ALL":
+                    params["chainType"] = option_type
 
-            # Call E*TRADE API
-            url = f"{base_url}/v1/market/optionchains"
-            response = session.get(url, params=params)
+                # Call E*TRADE API
+                url = f"{base_url}/v1/market/optionchains"
+                response = session.get(url, params=params)
 
-            logger.debug(f"GET {url} - Status: {response.status_code}")
+                logger.debug(f"GET {url} - Status: {response.status_code}")
 
-            if response.status_code != 200:
-                return [TextContent(
-                    type="text",
-                    text=f"Error fetching option chains for {symbol}: HTTP {response.status_code}"
-                )]
+                if response.status_code == 401:
+                    raise RuntimeError(f"Authentication failed (401). Token may still be activating.")
 
-            data = response.json()
+                if response.status_code != 200:
+                    raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+
+                return response.json()
+
+            data = await retry_with_backoff(_fetch_chains, max_attempts=3, initial_delay=5.0)
             chains_info = self._format_option_chains(data, symbol)
 
             return [TextContent(
@@ -107,31 +112,35 @@ class OptionsQuoteTools:
             logger.error(f"Error getting option chains for {symbol}: {e}")
             return [TextContent(
                 type="text",
-                text=f"Error: {str(e)}"
+                text=f"Error: {str(e)}\n\nIf this is an authentication error, the OAuth token may still be activating. Please wait 30-60 seconds and try again."
             )]
 
     async def get_option_quote(self, option_symbols: list[str]) -> list[TextContent]:
         """Get quotes for specific option contracts."""
         try:
-            session = self.session_manager.get_session()
-            base_url = self.session_manager.config.base_url
+            # Use retry logic to handle token activation delays
+            async def _fetch_quotes():
+                session = self.session_manager.get_session()
+                base_url = self.session_manager.config.base_url
 
-            # Join symbols with comma
-            symbols_str = ",".join(option_symbols)
+                # Join symbols with comma
+                symbols_str = ",".join(option_symbols)
 
-            # Call E*TRADE API (same endpoint as stocks)
-            url = f"{base_url}/v1/market/quote/{symbols_str}.json"
-            response = session.get(url)
+                # Call E*TRADE API (same endpoint as stocks)
+                url = f"{base_url}/v1/market/quote/{symbols_str}.json"
+                response = session.get(url)
 
-            logger.debug(f"GET {url} - Status: {response.status_code}")
+                logger.debug(f"GET {url} - Status: {response.status_code}")
 
-            if response.status_code != 200:
-                return [TextContent(
-                    type="text",
-                    text=f"Error fetching option quotes: HTTP {response.status_code}"
-                )]
+                if response.status_code == 401:
+                    raise RuntimeError(f"Authentication failed (401). Token may still be activating.")
 
-            data = response.json()
+                if response.status_code != 200:
+                    raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+
+                return response.json()
+
+            data = await retry_with_backoff(_fetch_quotes, max_attempts=3, initial_delay=5.0)
             quotes = self._format_option_quotes(data)
 
             return [TextContent(
@@ -143,7 +152,7 @@ class OptionsQuoteTools:
             logger.error(f"Error getting option quotes: {e}")
             return [TextContent(
                 type="text",
-                text=f"Error: {str(e)}"
+                text=f"Error: {str(e)}\n\nIf this is an authentication error, the OAuth token may still be activating. Please wait 30-60 seconds and try again."
             )]
 
     # Helper methods

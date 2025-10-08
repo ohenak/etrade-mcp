@@ -3,6 +3,7 @@ from typing import Any
 from mcp.types import Tool, TextContent
 import json
 import logging
+from server.utils.retry import retry_with_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -56,22 +57,26 @@ class StockQuoteTools:
     async def get_quote(self, symbol: str) -> list[TextContent]:
         """Get quote for a single stock symbol."""
         try:
-            session = self.session_manager.get_session()
-            base_url = self.session_manager.config.base_url
+            # Use retry logic to handle token activation delays
+            async def _fetch_quote():
+                session = self.session_manager.get_session()
+                base_url = self.session_manager.config.base_url
 
-            # Call E*TRADE API
-            url = f"{base_url}/v1/market/quote/{symbol}.json"
-            response = session.get(url)
+                # Call E*TRADE API
+                url = f"{base_url}/v1/market/quote/{symbol}.json"
+                response = session.get(url)
 
-            logger.debug(f"GET {url} - Status: {response.status_code}")
+                logger.debug(f"GET {url} - Status: {response.status_code}")
 
-            if response.status_code != 200:
-                return [TextContent(
-                    type="text",
-                    text=f"Error fetching quote for {symbol}: HTTP {response.status_code}"
-                )]
+                if response.status_code == 401:
+                    raise RuntimeError(f"Authentication failed (401). Token may still be activating.")
 
-            data = response.json()
+                if response.status_code != 200:
+                    raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+
+                return response.json()
+
+            data = await retry_with_backoff(_fetch_quote, max_attempts=3, initial_delay=5.0)
             quote_info = self._format_quote(data, symbol)
 
             return [TextContent(
@@ -83,31 +88,35 @@ class StockQuoteTools:
             logger.error(f"Error getting quote for {symbol}: {e}")
             return [TextContent(
                 type="text",
-                text=f"Error: {str(e)}"
+                text=f"Error: {str(e)}\n\nIf this is an authentication error, the OAuth token may still be activating. Please wait 30-60 seconds and try again."
             )]
 
     async def get_batch_quotes(self, symbols: list[str]) -> list[TextContent]:
         """Get quotes for multiple symbols."""
         try:
-            session = self.session_manager.get_session()
-            base_url = self.session_manager.config.base_url
+            # Use retry logic to handle token activation delays
+            async def _fetch_quotes():
+                session = self.session_manager.get_session()
+                base_url = self.session_manager.config.base_url
 
-            # Join symbols with comma
-            symbols_str = ",".join(symbols)
+                # Join symbols with comma
+                symbols_str = ",".join(symbols)
 
-            # Call E*TRADE API
-            url = f"{base_url}/v1/market/quote/{symbols_str}.json"
-            response = session.get(url)
+                # Call E*TRADE API
+                url = f"{base_url}/v1/market/quote/{symbols_str}.json"
+                response = session.get(url)
 
-            logger.debug(f"GET {url} - Status: {response.status_code}")
+                logger.debug(f"GET {url} - Status: {response.status_code}")
 
-            if response.status_code != 200:
-                return [TextContent(
-                    type="text",
-                    text=f"Error fetching quotes: HTTP {response.status_code}"
-                )]
+                if response.status_code == 401:
+                    raise RuntimeError(f"Authentication failed (401). Token may still be activating.")
 
-            data = response.json()
+                if response.status_code != 200:
+                    raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+
+                return response.json()
+
+            data = await retry_with_backoff(_fetch_quotes, max_attempts=3, initial_delay=5.0)
             quotes = self._format_batch_quotes(data)
 
             return [TextContent(
@@ -119,7 +128,7 @@ class StockQuoteTools:
             logger.error(f"Error getting batch quotes: {e}")
             return [TextContent(
                 type="text",
-                text=f"Error: {str(e)}"
+                text=f"Error: {str(e)}\n\nIf this is an authentication error, the OAuth token may still be activating. Please wait 30-60 seconds and try again."
             )]
 
     # Helper methods
