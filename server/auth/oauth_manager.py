@@ -1,12 +1,17 @@
 """OAuth session manager for E*TRADE API."""
 import webbrowser
 from typing import Optional, Tuple
+from datetime import datetime, timezone, timedelta
 from rauth import OAuth1Service
 from server.auth.token_store import TokenStore
 from server.config import Config
 import logging
 
 logger = logging.getLogger(__name__)
+
+# E*TRADE token lifecycle constants
+TOKEN_INACTIVITY_TIMEOUT = timedelta(hours=2)  # Token becomes inactive after 2 hours
+TOKEN_RENEWAL_BUFFER = timedelta(minutes=15)   # Renew if within 15 min of inactivity
 
 
 class OAuthSessionManager:
@@ -34,23 +39,75 @@ class OAuthSessionManager:
 
     def get_session(self) -> OAuth1Service:
         """
-        Get authenticated OAuth session.
-        Returns cached session if available, otherwise initiates OAuth flow.
+        Get authenticated OAuth session with automatic token lifecycle management.
+
+        Handles:
+        1. Token expiry (midnight Eastern Time)
+        2. Token inactivity (2 hours)
+        3. Automatic renewal when needed
+        4. Last-used timestamp updates
         """
         # Try to load existing tokens
-        tokens = self.token_store.load_tokens()
+        token_data = self.token_store.load_tokens()
 
-        if tokens:
-            logger.info("Loaded existing OAuth tokens")
-            access_token, access_token_secret = tokens
-            self._session = self.oauth_service.get_session((access_token, access_token_secret))
-            return self._session
+        if not token_data:
+            logger.warning("No valid tokens found. Please run OAuth setup first.")
+            raise RuntimeError(
+                "OAuth tokens not found. Call setup_oauth tool first."
+            )
 
-        # No tokens found, need to authenticate
-        logger.warning("No valid tokens found. Please run OAuth setup first.")
-        raise RuntimeError(
-            "OAuth tokens not found. Run: python -m server.auth.setup"
-        )
+        access_token = token_data["access_token"]
+        access_token_secret = token_data["access_token_secret"]
+        last_used_str = token_data["last_used_at"]
+        expires_at_str = token_data["expires_at"]
+
+        now_utc = datetime.now(timezone.utc)
+        last_used = datetime.fromisoformat(last_used_str)
+        expires_at = datetime.fromisoformat(expires_at_str)
+
+        # Check if token is expired (past midnight Eastern Time)
+        if now_utc >= expires_at:
+            logger.warning("Token has expired (past midnight ET). Need new authorization.")
+            self.token_store.clear_tokens()
+            raise RuntimeError(
+                "OAuth token expired. Please call setup_oauth tool to re-authenticate."
+            )
+
+        # Check if token is inactive (2+ hours since last use)
+        time_since_last_use = now_utc - last_used
+        if time_since_last_use >= TOKEN_INACTIVITY_TIMEOUT:
+            logger.info("Token inactive for 2+ hours. Attempting renewal...")
+            try:
+                self._renew_access_token(access_token, access_token_secret)
+                # Reload tokens after renewal
+                token_data = self.token_store.load_tokens()
+                access_token = token_data["access_token"]
+                access_token_secret = token_data["access_token_secret"]
+            except Exception as e:
+                logger.error(f"Token renewal failed: {e}")
+                self.token_store.clear_tokens()
+                raise RuntimeError(
+                    f"Token renewal failed: {e}. Please call setup_oauth tool to re-authenticate."
+                )
+
+        # Check if token is approaching inactivity (within buffer window)
+        elif time_since_last_use >= (TOKEN_INACTIVITY_TIMEOUT - TOKEN_RENEWAL_BUFFER):
+            logger.info(f"Token approaching inactivity ({time_since_last_use}). Renewing preemptively...")
+            try:
+                self._renew_access_token(access_token, access_token_secret)
+                token_data = self.token_store.load_tokens()
+                access_token = token_data["access_token"]
+                access_token_secret = token_data["access_token_secret"]
+            except Exception as e:
+                logger.warning(f"Preemptive renewal failed: {e}. Continuing with current token.")
+
+        # Update last_used timestamp
+        self.token_store.update_last_used()
+
+        # Create and cache session
+        self._session = self.oauth_service.get_session((access_token, access_token_secret))
+        logger.info(f"OAuth session ready (last used: {time_since_last_use} ago)")
+        return self._session
 
     def get_authorization_url(self) -> str:
         """
@@ -129,3 +186,37 @@ class OAuthSessionManager:
 
         # Step 2: Complete with verification code
         return self.complete_oauth_flow(verification_code)
+
+    def _renew_access_token(self, access_token: str, access_token_secret: str) -> None:
+        """
+        Renew access token using E*TRADE's renew endpoint.
+
+        Per E*TRADE spec:
+        - Tokens become inactive after 2 hours of no requests
+        - Renewal extends the token validity
+        - Uses GET /oauth/renew_access_token endpoint
+        """
+        logger.info("Renewing access token...")
+
+        # Create session with current tokens
+        session = self.oauth_service.get_session((access_token, access_token_secret))
+
+        # Call renewal endpoint
+        renew_url = f"{self.config.base_url}/oauth/renew_access_token"
+
+        try:
+            response = session.get(renew_url)
+
+            if response.status_code == 200:
+                logger.info("Token renewed successfully")
+                # Token is renewed, but same token/secret are used
+                # Just update the last_used timestamp
+                self.token_store.update_last_used()
+            else:
+                error_msg = f"Token renewal failed: HTTP {response.status_code} - {response.text}"
+                logger.error(error_msg)
+                raise RuntimeError(error_msg)
+
+        except Exception as e:
+            logger.error(f"Token renewal request failed: {e}")
+            raise
