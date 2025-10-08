@@ -19,24 +19,61 @@ class OptionsQuoteTools:
         """Define get_option_chains tool."""
         return Tool(
             name="get_option_chains",
-            description="Get options chain data for a stock symbol, including available expiration dates and strike prices.",
+            description="Get options chain data for a stock symbol, including available expiration dates and strike prices. Specify expiry date components to reduce data volume.",
             inputSchema={
                 "type": "object",
                 "properties": {
                     "symbol": {
                         "type": "string",
-                        "description": "Underlying stock symbol",
+                        "description": "Underlying stock symbol (e.g., AAPL, TSLA)",
                         "pattern": "^[A-Z]{1,5}$"
                     },
-                    "expiry_month": {
-                        "type": "string",
-                        "description": "Optional expiration month (e.g., '2025-01'). If not specified, returns nearest expirations.",
-                        "pattern": "^\\d{4}-\\d{2}$"
+                    "expiry_year": {
+                        "type": "integer",
+                        "description": "Expiry year (e.g., 2025)"
                     },
-                    "option_type": {
+                    "expiry_month": {
+                        "type": "integer",
+                        "description": "Expiry month (1-12)",
+                        "minimum": 1,
+                        "maximum": 12
+                    },
+                    "expiry_day": {
+                        "type": "integer",
+                        "description": "Expiry day (1-31). Recommended to reduce data volume.",
+                        "minimum": 1,
+                        "maximum": 31
+                    },
+                    "chain_type": {
                         "type": "string",
-                        "enum": ["CALL", "PUT", "ALL"],
-                        "description": "Type of options to retrieve (default: ALL)"
+                        "enum": ["CALL", "PUT", "CALLPUT"],
+                        "description": "Type of option chain (default: CALLPUT)"
+                    },
+                    "strike_price_near": {
+                        "type": "number",
+                        "description": "Fetch strikes near this price"
+                    },
+                    "no_of_strikes": {
+                        "type": "integer",
+                        "description": "Number of strikes to fetch"
+                    },
+                    "include_weekly": {
+                        "type": "boolean",
+                        "description": "Include weekly options (default: false)"
+                    },
+                    "skip_adjusted": {
+                        "type": "boolean",
+                        "description": "Skip adjusted options (default: true)"
+                    },
+                    "option_category": {
+                        "type": "string",
+                        "enum": ["STANDARD", "ALL", "MINI"],
+                        "description": "Option category (default: STANDARD)"
+                    },
+                    "price_type": {
+                        "type": "string",
+                        "enum": ["ATNM", "ALL"],
+                        "description": "Price type - ATNM (at-the-money) or ALL (default: ATNM)"
                     }
                 },
                 "required": ["symbol"]
@@ -67,8 +104,16 @@ class OptionsQuoteTools:
     async def get_option_chains(
         self,
         symbol: str,
-        expiry_month: str | None = None,
-        option_type: str = "ALL"
+        expiry_year: int | None = None,
+        expiry_month: int | None = None,
+        expiry_day: int | None = None,
+        chain_type: str | None = None,
+        strike_price_near: float | None = None,
+        no_of_strikes: int | None = None,
+        include_weekly: bool | None = None,
+        skip_adjusted: bool | None = None,
+        option_category: str | None = None,
+        price_type: str | None = None
     ) -> list[TextContent]:
         """Get options chain for a symbol."""
         try:
@@ -77,14 +122,38 @@ class OptionsQuoteTools:
                 session = self.session_manager.get_session()
                 base_url = self.session_manager.config.base_url
 
-                # Build query parameters
+                # Build query parameters according to E*TRADE API spec
                 params = {"symbol": symbol}
 
-                if expiry_month:
+                # Expiry date components (year, month, day are separate integer parameters)
+                if expiry_year is not None:
+                    params["expiryYear"] = expiry_year
+                if expiry_month is not None:
                     params["expiryMonth"] = expiry_month
+                if expiry_day is not None:
+                    params["expiryDay"] = expiry_day
 
-                if option_type != "ALL":
-                    params["chainType"] = option_type
+                # Chain type (CALL, PUT, or CALLPUT)
+                if chain_type:
+                    params["chainType"] = chain_type
+
+                # Strike price filters
+                if strike_price_near is not None:
+                    params["strikePriceNear"] = strike_price_near
+                if no_of_strikes is not None:
+                    params["noOfStrikes"] = no_of_strikes
+
+                # Optional filters
+                if include_weekly is not None:
+                    params["includeWeekly"] = "true" if include_weekly else "false"
+                if skip_adjusted is not None:
+                    params["skipAdjusted"] = "true" if skip_adjusted else "false"
+                if option_category:
+                    params["optionCategory"] = option_category
+                if price_type:
+                    params["priceType"] = price_type
+
+                logger.info(f"Fetching option chains with params: {params}")
 
                 # Call E*TRADE API
                 url = f"{base_url}/v1/market/optionchains"
