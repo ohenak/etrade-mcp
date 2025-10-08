@@ -19,7 +19,7 @@ class StockQuoteTools:
         """Define get_stock_quote tool."""
         return Tool(
             name="get_stock_quote",
-            description="Get real-time or delayed quote for a stock symbol including price, volume, bid/ask, and daily change.",
+            description="Get real-time or delayed quote for a stock symbol including price, volume, bid/ask, daily change, and optionally earnings date.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -27,6 +27,11 @@ class StockQuoteTools:
                         "type": "string",
                         "description": "Stock ticker symbol (e.g., AAPL, MSFT, TSLA)",
                         "pattern": "^[A-Z]{1,5}$"
+                    },
+                    "include_earnings": {
+                        "type": "boolean",
+                        "description": "Include next earnings call date if available (default: false)",
+                        "default": False
                     }
                 },
                 "required": ["symbol"]
@@ -47,6 +52,11 @@ class StockQuoteTools:
                         "description": "Array of stock symbols",
                         "minItems": 1,
                         "maxItems": 25
+                    },
+                    "include_earnings": {
+                        "type": "boolean",
+                        "description": "Include next earnings call date if available (default: false)",
+                        "default": False
                     }
                 },
                 "required": ["symbols"]
@@ -54,7 +64,7 @@ class StockQuoteTools:
         )
 
     # Tool implementations
-    async def get_quote(self, symbol: str) -> list[TextContent]:
+    async def get_quote(self, symbol: str, include_earnings: bool = False) -> list[TextContent]:
         """Get quote for a single stock symbol."""
         try:
             # Use retry logic to handle token activation delays
@@ -62,9 +72,14 @@ class StockQuoteTools:
                 session = self.session_manager.get_session()
                 base_url = self.session_manager.config.base_url
 
+                # Build query parameters
+                params = {}
+                if include_earnings:
+                    params["requireEarningsDate"] = "true"
+
                 # Call E*TRADE API
                 url = f"{base_url}/v1/market/quote/{symbol}.json"
-                response = session.get(url)
+                response = session.get(url, params=params)
 
                 logger.debug(f"GET {url} - Status: {response.status_code}")
 
@@ -77,7 +92,7 @@ class StockQuoteTools:
                 return response.json()
 
             data = await retry_with_backoff(_fetch_quote, max_attempts=3, initial_delay=5.0)
-            quote_info = self._format_quote(data, symbol)
+            quote_info = self._format_quote(data, symbol, include_earnings)
 
             return [TextContent(
                 type="text",
@@ -91,7 +106,7 @@ class StockQuoteTools:
                 text=f"Error: {str(e)}\n\nIf this is an authentication error, the OAuth token may still be activating. Please wait 30-60 seconds and try again."
             )]
 
-    async def get_batch_quotes(self, symbols: list[str]) -> list[TextContent]:
+    async def get_batch_quotes(self, symbols: list[str], include_earnings: bool = False) -> list[TextContent]:
         """Get quotes for multiple symbols."""
         try:
             # Use retry logic to handle token activation delays
@@ -102,9 +117,14 @@ class StockQuoteTools:
                 # Join symbols with comma
                 symbols_str = ",".join(symbols)
 
+                # Build query parameters
+                params = {}
+                if include_earnings:
+                    params["requireEarningsDate"] = "true"
+
                 # Call E*TRADE API
                 url = f"{base_url}/v1/market/quote/{symbols_str}.json"
-                response = session.get(url)
+                response = session.get(url, params=params)
 
                 logger.debug(f"GET {url} - Status: {response.status_code}")
 
@@ -117,7 +137,7 @@ class StockQuoteTools:
                 return response.json()
 
             data = await retry_with_backoff(_fetch_quotes, max_attempts=3, initial_delay=5.0)
-            quotes = self._format_batch_quotes(data)
+            quotes = self._format_batch_quotes(data, include_earnings)
 
             return [TextContent(
                 type="text",
@@ -132,7 +152,7 @@ class StockQuoteTools:
             )]
 
     # Helper methods
-    def _format_quote(self, data: dict, symbol: str) -> dict:
+    def _format_quote(self, data: dict, symbol: str, include_earnings: bool = False) -> dict:
         """Format single quote response."""
         if "QuoteResponse" not in data or "QuoteData" not in data["QuoteResponse"]:
             return {"error": "Invalid quote response", "symbol": symbol}
@@ -145,7 +165,7 @@ class StockQuoteTools:
         all_data = quote.get("All", {})
         product = quote.get("Product", {})
 
-        return {
+        result = {
             "symbol": product.get("symbol", symbol),
             "company_name": product.get("companyName", ""),
             "security_type": product.get("securityType", ""),
@@ -164,7 +184,16 @@ class StockQuoteTools:
             "timestamp": quote.get("dateTime")
         }
 
-    def _format_batch_quotes(self, data: dict) -> dict:
+        # Add earnings date if requested
+        if include_earnings:
+            fundamental = quote.get("Fundamental", {})
+            result["earnings_date"] = fundamental.get("nextEarningsDate")
+            result["eps"] = fundamental.get("eps")
+            result["pe_ratio"] = fundamental.get("peRatio")
+
+        return result
+
+    def _format_batch_quotes(self, data: dict, include_earnings: bool = False) -> dict:
         """Format batch quotes response."""
         if "QuoteResponse" not in data or "QuoteData" not in data["QuoteResponse"]:
             return {"error": "Invalid quote response", "quotes": []}
@@ -174,7 +203,7 @@ class StockQuoteTools:
 
         for quote in quotes:
             symbol = quote.get("Product", {}).get("symbol", "UNKNOWN")
-            formatted_quotes.append(self._format_quote({"QuoteResponse": {"QuoteData": [quote]}}, symbol))
+            formatted_quotes.append(self._format_quote({"QuoteResponse": {"QuoteData": [quote]}}, symbol, include_earnings))
 
         return {
             "count": len(formatted_quotes),

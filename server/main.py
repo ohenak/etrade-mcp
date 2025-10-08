@@ -44,19 +44,10 @@ async def main():
     logger.info("Starting E*TRADE MCP Server")
     logger.info(f"Environment: {config.environment}")
 
-    # Initialize OAuth session manager
+    # Initialize OAuth session manager (don't authenticate yet - defer to tool calls)
     try:
         session_manager = OAuthSessionManager(config)
-        # Try to get session to verify tokens exist
-        try:
-            session_manager.get_session()
-            logger.info("OAuth tokens loaded successfully")
-        except RuntimeError as e:
-            logger.error(str(e))
-            print(f"\n[ERROR] {e}", file=sys.stderr)
-            print("\nPlease run OAuth setup first:", file=sys.stderr)
-            print("  python -m server.auth.setup", file=sys.stderr)
-            sys.exit(1)
+        logger.info("OAuth session manager initialized (authentication deferred)")
     except Exception as e:
         logger.error(f"Failed to initialize OAuth manager: {e}")
         sys.exit(1)
@@ -108,16 +99,30 @@ async def main():
                 raise RuntimeError(error_msg)
 
             if name == "get_stock_quote":
-                return await stock_tools.get_quote(arguments["symbol"])
+                return await stock_tools.get_quote(
+                    symbol=arguments["symbol"],
+                    include_earnings=arguments.get("include_earnings", False)
+                )
 
             elif name == "get_batch_quotes":
-                return await stock_tools.get_batch_quotes(arguments["symbols"])
+                return await stock_tools.get_batch_quotes(
+                    symbols=arguments["symbols"],
+                    include_earnings=arguments.get("include_earnings", False)
+                )
 
             elif name == "get_option_chains":
                 return await options_tools.get_option_chains(
                     symbol=arguments["symbol"],
+                    expiry_year=arguments.get("expiry_year"),
                     expiry_month=arguments.get("expiry_month"),
-                    option_type=arguments.get("option_type", "ALL")
+                    expiry_day=arguments.get("expiry_day"),
+                    chain_type=arguments.get("chain_type"),
+                    strike_price_near=arguments.get("strike_price_near"),
+                    no_of_strikes=arguments.get("no_of_strikes"),
+                    include_weekly=arguments.get("include_weekly"),
+                    skip_adjusted=arguments.get("skip_adjusted"),
+                    option_category=arguments.get("option_category"),
+                    price_type=arguments.get("price_type")
                 )
 
             elif name == "get_option_quote":
