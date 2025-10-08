@@ -17,6 +17,10 @@ class OAuthSessionManager:
         self.token_store = TokenStore(config.token_file_path)
         self._session: Optional[OAuth1Service] = None
 
+        # Store request token for multi-step OAuth flow
+        self._request_token: Optional[str] = None
+        self._request_token_secret: Optional[str] = None
+
         # Initialize OAuth service
         self.oauth_service = OAuth1Service(
             name="etrade",
@@ -48,33 +52,45 @@ class OAuthSessionManager:
             "OAuth tokens not found. Run: python -m server.auth.setup"
         )
 
-    def perform_oauth_flow(self) -> Tuple[str, str]:
+    def get_authorization_url(self) -> str:
         """
-        Perform interactive OAuth 1.0 flow.
-        Returns (access_token, access_token_secret)
+        Step 1: Get authorization URL for user to visit.
+        Returns the URL where user should authorize the application.
         """
-        logger.info("Starting OAuth flow")
+        logger.info("Getting authorization URL")
 
-        # Step 1: Get request token
-        request_token, request_token_secret = self.oauth_service.get_request_token(
+        # Get request token
+        self._request_token, self._request_token_secret = self.oauth_service.get_request_token(
             params={"oauth_callback": "oob", "format": "json"}
         )
 
-        # Step 2: Get user authorization
+        # Build authorization URL
         authorize_url = self.oauth_service.authorize_url.format(
-            self.oauth_service.consumer_key, request_token
+            self.oauth_service.consumer_key, self._request_token
         )
 
-        print(f"\nOpening browser for E*TRADE authorization...")
-        print(f"If browser doesn't open, visit: {authorize_url}\n")
+        logger.info("Authorization URL generated")
+        return authorize_url
 
-        webbrowser.open(authorize_url)
-        verification_code = input("Enter verification code from browser: ").strip()
+    def complete_oauth_flow(self, verification_code: str) -> Tuple[str, str]:
+        """
+        Step 2: Complete OAuth flow with verification code.
 
-        # Step 3: Exchange for access token
+        Args:
+            verification_code: The code provided by E*TRADE after user authorization
+
+        Returns:
+            Tuple of (access_token, access_token_secret)
+        """
+        if not self._request_token or not self._request_token_secret:
+            raise RuntimeError("Must call get_authorization_url() first")
+
+        logger.info("Completing OAuth flow with verification code")
+
+        # Exchange verification code for access token
         session = self.oauth_service.get_auth_session(
-            request_token,
-            request_token_secret,
+            self._request_token,
+            self._request_token_secret,
             params={"oauth_verifier": verification_code}
         )
 
@@ -85,5 +101,31 @@ class OAuthSessionManager:
         # Save tokens
         self.token_store.save_tokens(access_token, access_token_secret)
 
+        # Update session
+        self._session = session
+
+        # Clear request tokens
+        self._request_token = None
+        self._request_token_secret = None
+
         logger.info("OAuth flow completed successfully")
         return access_token, access_token_secret
+
+    def perform_oauth_flow(self) -> Tuple[str, str]:
+        """
+        Perform interactive OAuth 1.0 flow (legacy method for CLI use).
+        Returns (access_token, access_token_secret)
+        """
+        logger.info("Starting OAuth flow")
+
+        # Step 1: Get authorization URL
+        authorize_url = self.get_authorization_url()
+
+        print(f"\nOpening browser for E*TRADE authorization...")
+        print(f"If browser doesn't open, visit: {authorize_url}\n")
+
+        webbrowser.open(authorize_url)
+        verification_code = input("Enter verification code from browser: ").strip()
+
+        # Step 2: Complete with verification code
+        return self.complete_oauth_flow(verification_code)

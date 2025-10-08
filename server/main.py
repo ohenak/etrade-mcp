@@ -9,6 +9,7 @@ from server.config import Config
 from server.auth.oauth_manager import OAuthSessionManager
 from server.tools.stock_quotes import StockQuoteTools
 from server.tools.options_quotes import OptionsQuoteTools
+from server.tools.oauth_tools import OAuthTools
 
 
 # Configure logging for MCP (use stderr, not stdout!)
@@ -63,6 +64,7 @@ async def main():
     # Initialize tool handlers
     stock_tools = StockQuoteTools(session_manager)
     options_tools = OptionsQuoteTools(session_manager)
+    oauth_tools = OAuthTools(session_manager)
 
     # Create MCP server
     server = Server("etrade-mcp")
@@ -73,6 +75,7 @@ async def main():
         """List available tools."""
         logger.info("list_tools called")
         return [
+            oauth_tools.get_setup_oauth_tool_def(),
             stock_tools.get_quote_tool_def(),
             stock_tools.get_batch_quotes_tool_def(),
             options_tools.get_option_chains_tool_def(),
@@ -86,6 +89,24 @@ async def main():
         logger.info(f"Tool called: {name} with args: {arguments}")
 
         try:
+            # Handle OAuth setup tool
+            if name == "setup_oauth":
+                verification_code = arguments.get("verification_code")
+                return await oauth_tools.setup_oauth(verification_code)
+
+            # Check if OAuth is needed for other tools
+            try:
+                session_manager.get_session()
+            except RuntimeError as e:
+                # OAuth not set up yet - return helpful message to LLM user
+                error_msg = (
+                    "E*TRADE OAuth authentication required. "
+                    "Please call the 'setup_oauth' tool first. "
+                    "This will open a browser for authorization."
+                )
+                logger.warning(f"OAuth required for tool {name}")
+                raise RuntimeError(error_msg)
+
             if name == "get_stock_quote":
                 return await stock_tools.get_quote(arguments["symbol"])
 
