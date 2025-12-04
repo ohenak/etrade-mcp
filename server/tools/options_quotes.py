@@ -155,19 +155,30 @@ class OptionsQuoteTools:
 
                 logger.info(f"Fetching option chains with params: {params}")
 
-                # Call E*TRADE API
-                url = f"{base_url}/v1/market/optionchains"
+                # Call E*TRADE API - must use .json extension to get JSON response
+                url = f"{base_url}/v1/market/optionchains.json"
                 response = session.get(url, params=params)
 
-                logger.debug(f"GET {url} - Status: {response.status_code}")
+                logger.info(f"GET {url} - Status: {response.status_code}")
+                logger.debug(f"Response headers: {response.headers}")
+                logger.debug(f"Response text (first 500 chars): {response.text[:500]}")
 
                 if response.status_code == 401:
                     raise RuntimeError(f"Authentication failed (401). Token may still be activating.")
 
                 if response.status_code != 200:
+                    logger.error(f"Non-200 status code. Full response text: {response.text}")
                     raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
 
-                return response.json()
+                # Log the raw response for debugging
+                if not response.text:
+                    raise RuntimeError("Empty response received from API")
+
+                try:
+                    return response.json()
+                except Exception as e:
+                    logger.error(f"Failed to parse JSON. Response text: {response.text}")
+                    raise
 
             data = await retry_with_backoff(_fetch_chains, max_attempts=3, initial_delay=5.0)
             chains_info = self._format_option_chains(data, symbol)
