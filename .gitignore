@@ -33,6 +33,7 @@ env/
 # E*TRADE tokens (sensitive!)
 .etrade_tokens.enc
 *.enc
+.mcp.json
 
 # Logs
 *.log
@@ -41,12 +42,17 @@ etrade_mcp.log
 # IDE
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Node (not used, but sometimes created by IDEs)
+node_modules/
+package-lock.json
 
 # Testing
 .pytest_cache/
