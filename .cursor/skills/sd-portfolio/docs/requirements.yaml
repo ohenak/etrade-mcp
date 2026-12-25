@@ -1,0 +1,132 @@
+# Rule file of the skill sd-portfolio. It holds requirements, specification rules, properties, and the definition of done.
+feature: sd-portfolio
+decisions:
+  - The plan file is omitted. The change is one skill folder with an obvious method.
+  - The first version has nested mode and flat mode. A protocol for independent sessions is out of scope.
+  - sd-mode and sd-delivery stay unchanged.
+terms:
+  portfolio coordinator: The session that owns the work between features.
+  feature coordinator: The agent that owns one feature and runs its sd-mode route.
+  shared item: A file, a record, or a number that two or more features can write.
+  claim: One line that says which path or shared item a feature writes.
+requirements:
+  - id: REQ-1
+    title: Parallel features
+    statement: One portfolio coordinator can run two or more features in parallel on one repository.
+  - id: REQ-2
+    title: Unchanged routes
+    statement: Each feature runs its normal sd-mode route with no change to sd-mode or sd-delivery.
+  - id: REQ-3
+    title: Separate targets
+    statement: Each feature has its own branch, its own work tree, its own claim file, and its own decision log.
+  - id: REQ-4
+    title: Conflict mechanism
+    statement: A command, not an instruction, finds a conflict between two features.
+  - id: REQ-5
+    title: Modes
+    statement: The skill uses nested mode when a feature coordinator can delegate, and flat mode when it cannot.
+  - id: REQ-6
+    title: Three runtimes
+    statement: Claude Code, Codex, and Antigravity can load the skill, and the skill names no tool of one runtime.
+  - id: REQ-7
+    title: Authorization
+    statement: No coordinator merges, deploys, or changes external state without the authorization of the user.
+specification:
+  - id: SPEC-1
+    title: Portfolio checkpoint
+    statement: The portfolio coordinator records the features, the shared items with one owner each, and the merge order before launch.
+    implements: [REQ-1, REQ-4]
+  - id: SPEC-2
+    title: Claim file
+    statement: Each feature keeps its claims in a tab-separated file on its own branch.
+    path: docs/<feature>/claims.tsv
+    columns: [kind, item, note]
+    kinds: [path, shared]
+    implements: [REQ-3, REQ-4]
+  - id: SPEC-3
+    title: Claim check
+    statement: The claim check reads the claim files and the changed files of each branch and reports each conflict.
+    command: python3 scripts/check_claims.py --base <base> [--external <branch>] <branch>[=<feature>] ...
+    exit_codes: {0: no conflict, 1: one or more conflicts, 2: incorrect input}
+    implements: [REQ-4]
+  - id: SPEC-4
+    title: Sync
+    statement: The portfolio coordinator runs the claim check at each phase boundary and before each merge.
+    implements: [REQ-4]
+  - id: SPEC-5
+    title: Feature order
+    statement: The feature order gives the branch, the work tree, the claims, the limits, and the permission to delegate where the route uses workers.
+    implements: [REQ-2, REQ-3, REQ-5, REQ-7]
+  - id: SPEC-6
+    title: Mode selection
+    statement: The portfolio coordinator selects flat mode when a feature coordinator on a route with workers reports that it cannot delegate.
+    implements: [REQ-5]
+  - id: SPEC-7
+    title: Merge gate
+    statement: A feature that changed after its verdict gets a new verdict before its merge.
+    implements: [REQ-7]
+  - id: SPEC-8
+    title: Install
+    statement: The skill folder is in the Codex skill folder, and the other two runtimes have a link to it.
+    paths: [~/.codex/skills/sd-portfolio, ~/.claude/skills/sd-portfolio, ~/.gemini/config/skills/sd-portfolio]
+    implements: [REQ-6]
+properties:
+  - id: PROP-1
+    statement: Two branches that claim the same path cause exit code 1 and a CLAIM line.
+    verifies: [SPEC-3]
+  - id: PROP-2
+    statement: A claim of a folder and a claim of a file in that folder cause exit code 1.
+    verifies: [SPEC-3]
+  - id: PROP-3
+    statement: Two branches that claim the same shared item cause exit code 1 and a SHARED line.
+    verifies: [SPEC-3]
+  - id: PROP-4
+    statement: A branch that changed a file in the claim of a different branch causes exit code 1 and a WRITE line.
+    verifies: [SPEC-3]
+  - id: PROP-5
+    statement: A branch that changed a file that it did not claim causes exit code 1 and an UNCLAIMED line.
+    verifies: [SPEC-3]
+  - id: PROP-6
+    statement: Branches with disjoint claims and changes inside their own claims cause exit code 0.
+    verifies: [SPEC-3]
+  - id: PROP-7
+    statement: A branch with no claim file in its changes, or with a claim line of an unknown kind, causes exit code 2.
+    verifies: [SPEC-2, SPEC-3]
+  - id: PROP-9
+    statement: A rename of a file out of the claim of a different branch causes exit code 1 and a WRITE line for the old path.
+    verifies: [SPEC-3]
+  - id: PROP-10
+    statement: An external branch that changed a claimed file causes exit code 1 and a WRITE line, and it causes no UNCLAIMED line.
+    verifies: [SPEC-3]
+  - id: PROP-11
+    statement: A branch with no feature name and with no claim file in its changes causes exit code 2, also when the base has a claim file.
+    verifies: [SPEC-3, SPEC-4]
+  - id: PROP-12
+    statement: A path or a feature name that is not ASCII gives the same result as an ASCII name.
+    verifies: [SPEC-2, SPEC-3]
+  - id: PROP-13
+    statement: A file name that is equal to a claim item matches that claim, also when the name contains a pattern character.
+    verifies: [SPEC-2, SPEC-3]
+  - id: PROP-14
+    statement: A feature in the form branch=feature keeps the claims of its claim file after a merge, also with no new commit.
+    verifies: [SPEC-2, SPEC-3]
+  - id: PROP-8
+    statement: The skill check of sd-ste reports zero problems with the new skill in the tree.
+    verifies: [SPEC-1, SPEC-4, SPEC-5, SPEC-6, SPEC-7]
+done:
+  - id: DOD-1
+    statement: The test file of the claim check passes, and each test failed before the implementation.
+    trace: [PROP-1, PROP-2, PROP-3, PROP-4, PROP-5, PROP-6, PROP-7, PROP-9, PROP-10, PROP-11, PROP-12, PROP-13, PROP-14]
+  - id: DOD-2
+    statement: The command of the skill check prints zero problems.
+    command: python3 ~/.codex/skills/sd-ste/check_sd.py
+    trace: [PROP-8]
+  - id: DOD-3
+    statement: The three paths of SPEC-8 show the same SKILL.md file.
+    trace: [SPEC-8]
+  - id: DOD-4
+    statement: A dry run with two features and one shared item shows a stop before the second write, in nested mode or in flat mode.
+    trace: [REQ-1, REQ-4, REQ-5]
+  - id: DOD-5
+    statement: A reviewer who did not write the skill gives a verdict with sd-review.
+    trace: [REQ-1, REQ-2, REQ-6]
